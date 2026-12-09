@@ -18,6 +18,7 @@ from honda_isotp import (
     read_dtc_count_uds,
     read_dtcs_obd,
     read_dtcs_uds,
+    resolve_module_targets,
 )
 
 
@@ -109,8 +110,13 @@ def print_human(results: List[Dict[str, object]], include_supported: bool) -> No
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Query Honda IMA BECM / DMCM DTCs over 29-bit CAN ISO-TP.")
-    parser.add_argument("--module", choices=["becm", "dmcm", "ecm", "all"], default="all", help="Target ECU (default: all -> becm + dmcm)")
+    parser = argparse.ArgumentParser(description="Query Honda IMA BECM / DMCM / PCM / CVT DTCs over 29-bit CAN ISO-TP.")
+    parser.add_argument(
+        "--module",
+        choices=["becm", "dmcm", "pcm", "pcm_2m", "cvt", "ecm", "ima", "all"],
+        default="all",
+        help="Target ECU (ima -> becm+dmcm; all -> becm+dmcm+pcm+cvt; default: all)",
+    )
     parser.add_argument("--method", choices=["auto", "uds", "obd"], default="auto", help="Diagnostic protocol (default: auto)")
     parser.add_argument("--mask", type=parse_mask, default=0xFF, help="UDS 0x19 0x02 status mask (default: 0xFF)")
     parser.add_argument("--supported", action="store_true", help="Also query UDS 0x19 0x0A supported DTC list")
@@ -128,7 +134,7 @@ def main() -> int:
         else PythonCanTransport(interface=args.interface, channel=args.channel, bitrate=args.bitrate)
     )
     client = IsoTpClient(transport, verbose=args.verbose)
-    targets = ["becm", "dmcm"] if args.module == "all" else [args.module]
+    targets = resolve_module_targets(args.module)
 
     try:
         results = [query_module(client, m, args.method, args.mask, args.supported) for m in targets]

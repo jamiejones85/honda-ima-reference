@@ -141,13 +141,15 @@ def encode_0x17d(
     counter: int,
     b2: int = 0,
     b4: int = 0,
+    b56: int = 0,
     b7_flags: int = 0,
 ) -> bytes:
-    """Encode 0x17D (ECM -> DMCM status frame, DLC 8) per 0x5fb1c."""
+    """Encode 0x17D (ECM -> DMCM status frame, DLC 8) per 0x5fb1c and PCM 0xd5150."""
     rpm_clamped = max(0, min(0xFFFF, int(rpm)))
     temp_raw = max(0, min(255, int(temp_c) + 40))
     b0, b1 = struct.pack(">H", rpm_clamped)
-    buf = [b0, b1, b2 & 0xFF, temp_raw, b4 & 0xFF, 0x00, 0x00, 0x00]
+    b5, b6 = struct.pack(">H", int(b56) & 0xFFFF)
+    buf = [b0, b1, b2 & 0xFF, temp_raw, b4 & 0xFF, b5, b6, 0x00]
     return _finalize_frame(CAN_ID_ECM_17D, buf, counter, upper_flags=b7_flags & 0x40)
 
 
@@ -375,7 +377,9 @@ class BenchConfig:
     x115_b5_extra: int = 0
     x17d_b2: int = 0
     x17d_b4: int = 0
+    x17d_b56: int = 0
     x17d_b7_flags: int = 0
+    x318_divider: int = 10
     x179_b4: int = 0
     x179_b5: int = 0
     x179_b6: int = 0
@@ -393,6 +397,7 @@ class BenchState:
     ecm_rpm: int = 0
     ecm_temp_c: int = 25
     counters: Dict[int, int] = field(default_factory=dict)
+    tick: int = 0
     tx_frames: int = 0
     latest_telemetry: Dict[int, Dict[str, Any]] = field(default_factory=dict)
 
@@ -486,12 +491,15 @@ class BenchController:
                     counter=self._next_counter(CAN_ID_ECM_17D),
                     b2=self.config.x17d_b2,
                     b4=self.config.x17d_b4,
+                    b56=self.config.x17d_b56,
                     b7_flags=self.config.x17d_b7_flags,
                 )
                 self._transmit(CAN_ID_ECM_17D, f17d)
 
-                f318 = encode_0x318(counter=self._next_counter(CAN_ID_ECM_318))
-                self._transmit(CAN_ID_ECM_318, f318)
+                divider = max(1, int(self.config.x318_divider))
+                if (self.state.tick % divider) == 0:
+                    f318 = encode_0x318(counter=self._next_counter(CAN_ID_ECM_318))
+                    self._transmit(CAN_ID_ECM_318, f318)
 
             if self.config.send_becm:
                 f179 = encode_0x179(
@@ -512,6 +520,8 @@ class BenchController:
                         counter=self._next_counter(CAN_ID_BECM_169),
                     )
                     self._transmit(CAN_ID_BECM_169, f169)
+
+            self.state.tick += 1
 
         while True:
             rx = self.transport.recv(timeout_s=0.0)
@@ -703,7 +713,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--x115-b5-extra", type=lambda x: int(x, 0), default=0x00, help="Extra OR mask for 0x115 B5 flags")
     parser.add_argument("--x17d-b2", type=lambda x: int(x, 0), default=0x00, help="Raw 0x17D B2 status/interlock byte")
     parser.add_argument("--x17d-b4", type=lambda x: int(x, 0), default=0x00, help="Raw 0x17D B4 status/interlock byte")
+    parser.add_argument("--x17d-b56", type=lambda x: int(x, 0), default=0x0000, help="Raw 0x17D B5..B6 uint16 BE word (default: 0x0000)")
     parser.add_argument("--x17d-b7-flags", type=lambda x: int(x, 0), default=0x00, help="Raw 0x17D B7[7:6] flag mask")
+    parser.add_argument("--x318-divider", type=int, default=10, help="Transmit 0x318 every N cycles (default: 10 per PCM 0xd5222)")
     parser.add_argument("--x179-b4", type=lambda x: int(x, 0), default=0x00, help="Raw 0x179 B4 status/interlock byte")
     parser.add_argument("--x179-b5", type=lambda x: int(x, 0), default=0x00, help="Raw 0x179 B5 status byte")
     parser.add_argument("--x179-b6", type=lambda x: int(x, 0), default=0x00, help="Raw 0x179 B6 status/interlock byte")
@@ -748,7 +760,9 @@ def main() -> int:
         x115_b5_extra=args.x115_b5_extra,
         x17d_b2=args.x17d_b2,
         x17d_b4=args.x17d_b4,
+        x17d_b56=args.x17d_b56,
         x17d_b7_flags=args.x17d_b7_flags,
+        x318_divider=args.x318_divider,
         x179_b4=args.x179_b4,
         x179_b5=args.x179_b5,
         x179_b6=args.x179_b6,

@@ -9,19 +9,22 @@ This document consolidates the firmware reverse-engineering findings from decryp
 
 ## 1. Firmware Inventory & ECU Architectures
 
-All 18 `.rwd` files use Honda `0x5A` (`Z`) container format, base load address `0x10000`, and decrypt with `(((i ^ k2) - k0) + k1) & 0xFF`. Every decrypted `.bin` passes the 8-bit sum-to-zero check (`sum(bytes) & 0xFF == 0x00`).
+All 37 `.rwd`/`.RWD` files use Honda `0x5A` (`Z`) container format, decrypt with `(((i ^ k2) - k0) + k1) & 0xFF`, and every decrypted `.bin` passes the 8-bit sum-to-zero check (`sum(bytes) & 0xFF == 0x00`).
 
-| Group | Part Number | ECU Role (`CAN Addr`) | CPU Architecture | Key | Size | Calibration Span |
+| Group | Part Number | ECU Role (`CAN Addr`) | CPU Architecture | Key | Size (Load Base) | Notes / Calibration Span |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **CR-Z Lithium** | `1K001-RTW-A220` (6MT) | DMCM (`0x04`) | Renesas V850 (LE) | `0x123456` | `0x6c000` (442,368 B) | `0x18800..0x27680` |
-| **CR-Z Lithium** | `1K001-RTW-A720` (CVT) | DMCM (`0x04`) | Renesas V850 (LE) | `0x123456` | `0x6c000` (442,368 B) | `0x18800..0x27680` |
-| **CR-Z Lithium** | `1K101-RTW-A230` (6MT) | BECM (`0x03`) | Renesas V850 (LE) | `0x234567` | `0x70000` (458,752 B) | `0x10200..0x13340` |
-| **CR-Z Lithium** | `1K101-RTW-A730` (CVT) | BECM (`0x03`) | Renesas V850 (LE) | `0x234567` | `0x70000` (458,752 B) | `0x10200..0x13340` |
-| **CR-Z NiMH** | `1K001-RTW-A110` | DMCM (`0x04`) | Renesas V850 (LE) | `0x011223` | `0x6c000` (442,368 B) | `0x18800..0x26680` |
-| **CR-Z NiMH** | `1K001-RTW-J120` | DMCM (`0x04`) | Renesas V850 (LE) | `0x234567` | `0x6c000` (442,368 B) | `0x18800..0x26680` |
-| **CR-Z NiMH** | `1K101-RTW-A040`/`A120`/`A540`/`A620`/`J110` | BECM (`0x03`) | Renesas M32R (BE) | varies | `0x50000` (327,680 B) | `0x10400..0x15527` |
-| **Insight** | `1K001-RBJ-A040`/`A530`/`J540` | DMCM (`0x04`) | Renesas V850 (LE) | varies | `0x6c000` (442,368 B) | `0x18800..0x26500` |
-| **Insight** | `1K101-RBJ-A060`/`A550`/`A620`/`J550` | BECM (`0x03`) | Renesas M32R (BE) | varies | `0x50000` (327,680 B) | `0x10400..0x15527` |
+| **CR-Z Lithium** | `1K001-RTW-A220` (6MT) | DMCM (`0x04`) | Renesas V850 (LE) | `0x123456` | `0x6c000` (442,368 B, `0x10000`) | `0x18800..0x27680` |
+| **CR-Z Lithium** | `1K001-RTW-A720` (CVT) | DMCM (`0x04`) | Renesas V850 (LE) | `0x123456` | `0x6c000` (442,368 B, `0x10000`) | `0x18800..0x27680` |
+| **CR-Z Lithium** | `1K101-RTW-A230` (6MT) | BECM (`0x03`) | Renesas V850 (LE) | `0x234567` | `0x70000` (458,752 B, `0x10000`) | `0x10200..0x13340` |
+| **CR-Z Lithium** | `1K101-RTW-A730` (CVT) | BECM (`0x03`) | Renesas V850 (LE) | `0x234567` | `0x70000` (458,752 B, `0x10000`) | `0x10200..0x13340` |
+| **CR-Z NiMH** | `1K001-RTW-A110` | DMCM (`0x04`) | Renesas V850 (LE) | `0x011223` | `0x6c000` (442,368 B, `0x10000`) | `0x18800..0x26680` |
+| **CR-Z NiMH** | `1K001-RTW-J120` | DMCM (`0x04`) | Renesas V850 (LE) | `0x234567` | `0x6c000` (442,368 B, `0x10000`) | `0x18800..0x26680` |
+| **CR-Z NiMH** | `1K101-RTW-A040`/`A120`/`A540`/`A620`/`J110` | BECM (`0x03`) | Renesas M32R (BE) | varies | `0x50000` (327,680 B, `0x10000`) | `0x10400..0x15527` |
+| **Insight** | `1K001-RBJ-A040`/`A530`/`J540` | DMCM (`0x04`) | Renesas V850 (LE) | varies | `0x6c000` (442,368 B, `0x10000`) | `0x18800..0x26500` |
+| **Insight** | `1K101-RBJ-A060`/`A550`/`A620`/`J550` | BECM (`0x03`) | Renesas M32R (BE) | varies | `0x50000` (327,680 B, `0x10000`) | `0x10400..0x15527` |
+| **Insight PCM (1 MB)** | `37805-RBJ-3090`/`4050`/`A560`/`L560`, `A430`/`T520`, `L440` | ECM/PCM (`0x11`) | Renesas SH-2E (`SH7058` BE) | `0x2a6cd7` | `0xf8000` (1,015,808 B, `0x8000`) | HCAN2 `0xFFFFD000` / `0xFFFFD800` |
+| **Insight PCM (2 MB)** | `37805-RBJ-A030`/`T030`, `A120`/`P130`/`Q120`, `L040`/`L130` | PCM (`0x0E`, `PCM -PowertrainCtrl`) | Renesas SH-2A (`SH7059`/`SH725xx` BE) | `0x2a6cd7` | `0x1f0000` (2,031,616 B, `0x10000`) | HCAN2 `0xFFFFC000` / `0xFFFFC800` |
+| **Insight CVT (512 KB)** | `37806-RBJ-3090`/`A560`, `A430`/`A670`/`T530` | CVT TCM (`0x1D`) | Renesas SH-2E (`SH7055` BE) | `0x2a6cd7` | `0x78000` (491,520 B, `0x8000`) | Calibration variants differ by 8–16 B within sibling pairs |
 
 > [!TIP]
 > On M32R NiMH/Insight BECM (`1K101-RTW-A040` vs. `1K101-RBJ-A550`), the code section (`0x15528..0x60000`) is byte-for-byte identical; only 401 calibration bytes differ.
@@ -148,10 +151,29 @@ Both ECUs have two 11-bit CAN controllers: **Bus 0 (`F-CAN`)** for the vehicle p
 | **I-CAN (1)** | **RX** | `0x179` | 8 | 8 | 8 | BECM → DMCM (slot 5) |
 | **I-CAN (1)** | **RX** | `0x169` | — | — | **8** | **Lithium-only** DMCM RX from BECM (slot 8) |
 
-### 4.3 29-bit UDS / HDS Diagnostic IDs
-* **Broadcast / Functional RX**: `0x18DB33F1`, `0x18DBEFF1`, `0x18DB21F1`, `0x18DB2FF1`
-* **BECM (`1K101`) Physical**: `0x18DA03F1` (Tester → BECM) / `0x18DAF103` (BECM → Tester)
-* **DMCM (`1K001`) Physical**: `0x18DA04F1` (Tester → DMCM) / `0x18DAF104` (DMCM → Tester)
+### 4.3 PCM (`37805-RBJ-A030`, 2 MB Combined) Message Table (`0x0d033a..0x0d0622`)
+| Bus | Dir | CAN IDs & DLCs | Notes |
+| :--- | :--- | :--- | :--- |
+| **F-CAN (0)** | **TX** | `0x04D`(8), `0x059`(3), `0x05F`(8), `0x136`(8), `0x13A`(8), `0x13F`(8), `0x161`(8), `0x191`(8 / 7), `0x1CF`(8), `0x1DC`(4), `0x320`(5), `0x324`(8), `0x384`(7), `0x385`(8), `0x3D7`(8), `0x40C`(8), `0x454`(6), `0x465`(8), `0x6C1`(1), `0x7A1`(8) | Combined `PCM -PowertrainCtrl` also transmits `0x191` directly (8 or 7 B variant) |
+| **F-CAN (0)** | **RX** | `0x059`(8), `0x069`(8), `0x06C`(7), `0x074`(8), `0x143`(4), `0x166`(4), `0x1AA`(8), `0x21E`(7), `0x221`(3), `0x294`(8), `0x428`(7), `0x7A0`(8) | `0x7A0` registered with `r4=1` |
+| **I-CAN (1)** | **TX** | `0x115`(8), `0x17D`(8), `0x318`(7), `0x24F`(3) | Commands/keepalives to DMCM & BECM (`0x318` every 10 cycles; `0x24F` every 4 cycles) |
+| **I-CAN (1)** | **RX** | `0x111`(7), `0x141`(8), `0x169`(8), `0x179`(8), `0x231`(7), `0x261`(5), `0x307`(5) | Feedback/status from DMCM & BECM |
+
+### 4.4 CVT TCM (`37806-RBJ-3090`, 512 KB) Message Table (`0x02c260..0x02c35c`)
+| Bus | Dir | CAN IDs & DLCs | Notes |
+| :--- | :--- | :--- | :--- |
+| **F-CAN (0)** | **TX** | `0x158`(8), `0x161`(8), `0x191`(7), `0x7A1`(8) | Separate CVT TCM transmits `0x191` (DLC 7) |
+| **F-CAN (0)** | **RX** | `0x17C`(8), `0x1A4`(8), `0x1B0`(7), `0x1D0`(8), `0x221`(3), `0x428`(7), `0x7A0`(8) | `0x7A0` registered with `r4=1` |
+| **I-CAN (1)** | **TX** | `0x13D`(8), `0x147`(8), `0x41B`(3) | CVT I-CAN broadcasts |
+| **I-CAN (1)** | **RX** | `0x115`(8), `0x12F`(8), `0x141`(8), `0x14B`(8), `0x14D`(7), `0x173`(8), `0x179`(8), `0x17D`(8), `0x318`(7), `0x383`(8) | Consumes ECM/PCM + DMCM + BECM I-CAN frames |
+
+### 4.5 29-bit UDS / HDS Diagnostic IDs
+* **Broadcast / Functional RX**: `0x18DB33F1`, `0x18DBEFF1`, `0x18DB21F1`, `0x18DB2FF1` *(1 MB `37805` also references `0x18DB23F1`)*
+* **BECM (`1K101`, addr `0x03`) Physical**: `0x18DA03F1` (Tester → BECM) / `0x18DAF103` (BECM → Tester)
+* **DMCM (`1K001`, addr `0x04`) Physical**: `0x18DA04F1` (Tester → DMCM) / `0x18DAF104` (DMCM → Tester)
+* **PCM / ECM 1 MB (`37805`, addr `0x11`) Physical**: `0x18DA11F1` (Tester → PCM) / `0x18DAF111` (PCM → Tester)
+* **PCM Combined 2 MB (`37805`, addr `0x0E`) Physical**: `0x18DA0EF1` (Tester → PCM) / `0x18DAF10E` (PCM → Tester) *(built dynamically from `0x18DA00F1`/`0x18DAF100` + `0x0E` at `0x395e1`)*
+* **CVT TCM (`37806`, addr `0x1D`) Physical**: `0x18DA1DF1` (Tester → CVT) / `0x18DAF11D` (CVT → Tester)
 
 ---
 
@@ -191,6 +213,12 @@ Decoded from `1K001-RTW-A220-M1` (CR-Z Lithium) and verified identically in `1K0
 | **`0x318`** (ECM → DMCM) | 7 | `0x5fc0c` | **B0**: `gp+5066`, **B1**: `gp+5065`, **B2..B4**: Unused (`0x00`), **B5**: `gp+5064`, **B6**: `[5:4]` rolling counter (`gp+4989`), `[3:0]` Honda checksum |
 | **`0x179`** (BECM → DMCM) | 8 | `0x5fab4` (Li)<br>`0x63dbc` (NiMH) | **B0..B1**: Discharge power limit (`int16 BE`, `10 W/LSB`)<br>**B2..B3**: Charge power limit (`int16 BE`, `10 W/LSB`, negative)<br>**B4** bit 6 (`0x40` → `gp+5043`), **B5** (`gp+5044`), **B6** bit 3 (`0x08` → `gp+5041`), **B7**: `[7:6]` flags (`gp+5042`, `gp+5040`), `[5:4]` rolling counter (`gp+4990`), `[3:0]` Honda checksum |
 | **`0x169`** (BECM → DMCM, Li) | 8 | `0x5fc5c` | **B0..B1**: Secondary power limit (`int16 BE`, `10 W/LSB`)<br>**B2..B3**: Short-term discharge limit (`int16 BE`, `10 W/LSB`)<br>**B4..B5**: Short-term charge limit (`int16 BE`, `10 W/LSB`, negative)<br>**B6**: Status flags (`0x00`), **B7**: `[5:4]` rolling counter (`gp+4993`), `[3:0]` Honda checksum |
+
+> [!NOTE]
+> **PCM-side TX builder confirmations (`37805-RBJ-A030`, `0xd5050..0xd5300`)**:
+> - `0x115`: sets `B7[7]` (`0x80`) when `0xFFF97266 != 0` and computes the Honda 4-bit checksum via `0x000c1da8`.
+> - `0x17D`: populates `B5..B6` with a 16-bit word from `0xFFF94DBA` (ignored by the DMCM; likely consumed by BECM/CVT) alongside RPM (`B0..B1`), temp (`B3`), and bit-packed `B2`/`B4`.
+> - `0x318` transmits once every **10 cycles** (`@(173, gbr)` limit `9`) and `0x24F` transmits once every **4 cycles** (`@(170, gbr)` limit `3`).
 
 > [!NOTE]
 > `0x17D` B2/B4 and `0x179` B4..B6 carry OEM vehicle interlock bitfields. On a bench or gateway setup where full factory ECM/BECM keepalive is absent, capture live `0x17D` and `0x179` frames from the target vehicle first to confirm any active interlock bit polarities before testing under load.

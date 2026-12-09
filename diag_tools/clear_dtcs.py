@@ -17,6 +17,7 @@ from honda_isotp import (
     clear_dtcs,
     read_dtcs_obd,
     read_dtcs_uds,
+    resolve_module_targets,
 )
 
 
@@ -30,12 +31,12 @@ def _read_current_dtcs(client: IsoTpClient, module_key: str) -> List[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Clear Honda IMA BECM / DMCM DTCs over 29-bit CAN ISO-TP.")
+    parser = argparse.ArgumentParser(description="Clear Honda IMA BECM / DMCM / PCM / CVT DTCs over 29-bit CAN ISO-TP.")
     parser.add_argument(
         "--module",
-        choices=["becm", "dmcm", "ecm", "all", "broadcast"],
+        choices=["becm", "dmcm", "pcm", "pcm_2m", "cvt", "ecm", "ima", "all", "broadcast"],
         default="all",
-        help="Target ECU or 0x18DB33F1 broadcast (default: all -> becm + dmcm)",
+        help="Target ECU or 0x18DB33F1 broadcast (ima -> becm+dmcm; all/broadcast -> becm+dmcm+pcm+cvt; default: all)",
     )
     parser.add_argument(
         "--method",
@@ -58,7 +59,7 @@ def main() -> int:
         else PythonCanTransport(interface=args.interface, channel=args.channel, bitrate=args.bitrate)
     )
     client = IsoTpClient(transport, verbose=args.verbose)
-    targets = ["becm", "dmcm"] if args.module in ("all", "broadcast") else [args.module]
+    targets = resolve_module_targets(args.module)
 
     try:
         if not args.no_verify:

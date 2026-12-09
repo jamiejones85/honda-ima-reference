@@ -1,10 +1,14 @@
 """Honda IMA 29-bit CAN / ISO-TP (ISO 15765-2) & UDS/OBD-II diagnostic helpers.
 
 Module addressing and diagnostic service behavior verified against decrypted
-Honda CR-Z (Lithium & NiMH) and Insight BECM (`1K101`) / DMCM (`1K001`) firmware:
-  - BECM (`1K101`): 0x18DA03F1 (TX) / 0x18DAF103 (RX)
-  - DMCM (`1K001`): 0x18DA04F1 (TX) / 0x18DAF104 (RX)
-  - Functional broadcast: 0x18DB33F1
+Honda CR-Z (Lithium & NiMH) and Insight BECM (`1K101`), DMCM (`1K001`),
+PCM (`37805-RBJ-*`), and CVT TCM (`37806-RBJ-*`) firmware:
+  - BECM (`1K101`):        0x18DA03F1 (TX) / 0x18DAF103 (RX)
+  - DMCM (`1K001`):        0x18DA04F1 (TX) / 0x18DAF104 (RX)
+  - PCM / ECM 1MB (`0x11`): 0x18DA11F1 (TX) / 0x18DAF111 (RX)
+  - PCM Combined (`0x0E`):  0x18DA0EF1 (TX) / 0x18DAF10E (RX)
+  - CVT TCM (`0x1D`):       0x18DA1DF1 (TX) / 0x18DAF11D (RX)
+  - Functional broadcast:   0x18DB33F1
 """
 
 from __future__ import annotations
@@ -28,12 +32,36 @@ MODULES: Dict[str, Dict[str, object]] = {
         "tx_id": 0x18DA04F1,
         "rx_id": 0x18DAF104,
     },
+    "pcm": {
+        "name": "PCM / ECM (37805 1MB - SH7058)",
+        "tx_id": 0x18DA11F1,
+        "rx_id": 0x18DAF111,
+    },
+    "pcm_2m": {
+        "name": "PCM Combined (37805 2MB - SH-2A)",
+        "tx_id": 0x18DA0EF1,
+        "rx_id": 0x18DAF10E,
+    },
+    "cvt": {
+        "name": "CVT TCM (37806 - SH7055)",
+        "tx_id": 0x18DA1DF1,
+        "rx_id": 0x18DAF11D,
+    },
     "ecm": {
-        "name": "ECM (PGM-FI)",
+        "name": "ECM (Generic PGM-FI 0x10)",
         "tx_id": 0x18DA10F1,
         "rx_id": 0x18DAF110,
     },
 }
+
+
+def resolve_module_targets(module: str) -> List[str]:
+    """Expand a CLI module selector into concrete MODULES keys."""
+    if module == "ima":
+        return ["becm", "dmcm"]
+    if module in ("all", "broadcast"):
+        return ["becm", "dmcm", "pcm", "cvt"]
+    return [module]
 
 UDS_NRC: Dict[int, str] = {
     0x10: "generalReject",
@@ -61,9 +89,12 @@ UDS_NRC: Dict[int, str] = {
 HONDA_IMA_DTCS: Dict[str, str] = {
     "P0040": "O2 Sensor Signals Swapped",
     "P0041": "O2 Sensor Signals Swapped",
+    "P0420": "Catalyst System Efficiency Below Threshold",
     "P0562": "System Voltage Low",
     "P062F": "Internal Control Module EEPROM Error",
     "P06B1": "Sensor Power Supply A Circuit Low",
+    "P0700": "Transmission Control System (MIL Request)",
+    "P0847": "Transmission Fluid Pressure Sensor/Switch B Circuit Low",
     "P0A1B": "Drive Motor A Control Module",
     "P0A27": "Hybrid Battery Power Off Circuit",
     "P0A7E": "Hybrid Battery Pack Over Temperature",
@@ -262,6 +293,17 @@ class MockHondaTransport(BaseTransport):
             "dmcm": [
                 (bytes.fromhex("0A9400"), 0x2F),  # P0A94 confirmed + pending + testFailed
             ],
+            "pcm": [
+                (bytes.fromhex("042000"), 0x2F),  # P0420 confirmed + pending + testFailed
+            ],
+            "pcm_2m": [
+                (bytes.fromhex("D20400"), 0x28),  # U1204 confirmed
+            ],
+            "cvt": [
+                (bytes.fromhex("070000"), 0x2F),  # P0700 confirmed + pending + testFailed
+                (bytes.fromhex("084700"), 0x2C),  # P0847 confirmed + pending
+            ],
+            "ecm": [],
         }
         self._avail_mask = 0x4E
 
@@ -324,10 +366,15 @@ class MockHondaTransport(BaseTransport):
                 return bytes(out)
             if sub == 0x0A:  # reportSupportedDTC
                 out = bytearray([0x59, 0x0A, self._avail_mask])
-                if mod == "becm":
-                    sample_supported = ["0A2700", "0A7E00", "0A7F00", "0A9400", "144800", "C15500"]
-                else:
-                    sample_supported = ["0A9400", "0A1B00", "C10000"]
+                supported_map = {
+                    "becm": ["0A2700", "0A7E00", "0A7F00", "0A9400", "144800", "C15500"],
+                    "dmcm": ["0A9400", "0A1B00", "C10000"],
+                    "pcm": ["042000", "056200", "D20400"],
+                    "pcm_2m": ["042000", "070000", "D20400"],
+                    "cvt": ["070000", "084700", "D20400"],
+                    "ecm": ["042000", "056200"],
+                }
+                sample_supported = supported_map.get(mod, [])
                 active = {d: st for d, st in dtcs}
                 for h in sample_supported:
                     b3 = bytes.fromhex(h)
@@ -379,9 +426,11 @@ class MockHondaTransport(BaseTransport):
         elif pci == 0x1:
             total = ((frame.data[0] & 0x0F) << 8) | frame.data[1]
             self._rx_assemblies[frame.arb_id] = {"total": total, "buf": bytearray(frame.data[2:8])}
-            # Send FlowControl back to tester (use target rx_id)
-            resp_id = 0x18DAF103 if frame.arb_id == 0x18DA03F1 else 0x18DAF104
-            self._rx_queue.append(CanFrame(resp_id, self._pad([0x30, 0x00, 0x00]), True))
+            # Send FlowControl back to tester (use matching rx_id)
+            tx_to_rx = {int(v["tx_id"]): int(v["rx_id"]) for v in MODULES.values()}
+            resp_id = tx_to_rx.get(frame.arb_id)
+            if resp_id is not None:
+                self._rx_queue.append(CanFrame(resp_id, self._pad([0x30, 0x00, 0x00]), True))
             return
         elif pci == 0x2:
             asm = self._rx_assemblies.get(frame.arb_id)
@@ -399,12 +448,11 @@ class MockHondaTransport(BaseTransport):
         if payload is None:
             return
 
-        if frame.arb_id == 0x18DA03F1:
-            targets = [("becm", 0x18DAF103)]
-        elif frame.arb_id == 0x18DA04F1:
-            targets = [("dmcm", 0x18DAF104)]
+        tx_map = {int(v["tx_id"]): (k, int(v["rx_id"])) for k, v in MODULES.items()}
+        if frame.arb_id in tx_map:
+            targets = [tx_map[frame.arb_id]]
         elif frame.arb_id == FUNC_BROADCAST_ID:
-            targets = [("becm", 0x18DAF103), ("dmcm", 0x18DAF104)]
+            targets = [(k, int(MODULES[k]["rx_id"])) for k in ("becm", "dmcm", "pcm", "cvt")]
         else:
             return
 

@@ -1,6 +1,8 @@
 # OEM firmware archives and decrypted binaries (never commit)
 *.rar
 *.rwd
+*.RWD
+*.gz
 *.enc
 *.bin
 extracted/

@@ -1,0 +1,16 @@
+# OEM firmware archives and decrypted binaries (never commit)
+*.rar
+*.rwd
+*.enc
+*.bin
+extracted/
+
+# Third-party cloned repository
+rwd-xray/
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store

@@ -181,6 +181,20 @@ def honda_checksum(can_id: int, data_without_chk: list[int]) -> int:
 | **`0x143`** (DMCM `0x5c30c..0x5c3d6`) | 4 | **B0**: Unlabelled byte (`gp+3570`)<br>**B1**: Unlabelled byte (`gp+3567`)<br>**B2**: Unlabelled byte (`gp+5563`)<br>**B3**: `[7:6]` flags (`gp+3412`, `gp+2408`), `[5:4]` counter (`gp+3170 & 3`), `[3:0]` Honda checksum | 2-bit (`B3[5:4]`) |
 | **`0x313`** (DMCM `0x5c264..0x5c302`, Li) | 2 | **B0**: `0x80` if `gp+2678 != 0` else `0x00` *(sent every 10th cycle)*<br>**B1**: `[5:4]` counter (`gp+3172 & 3`), `[3:0]` Honda checksum | 2-bit (`B1[5:4]`) |
 
+### 5.3 DMCM (`1K001`) I-CAN RX Command & Keepalive Layouts
+Decoded from `1K001-RTW-A220-M1` (CR-Z Lithium) and verified identically in `1K001-RTW-A110-M1` (CR-Z NiMH):
+
+| CAN ID | DLC | Disassembly Offset | Byte Layout & Scaling |
+| :--- | :--- | :--- | :--- |
+| **`0x115`** (ECM → DMCM) | 8 | `0x5f9dc` (Li)<br>`0x5dfaa` (NiMH)<br>`0x5b950` (ctrl)<br>`0x1a668`/`0x18f20` (LUT) | **B0**: Mode byte (`0x00` standby/off; `0x21` active torque control checked at `0x5b9aa`)<br>**B1..B2**: Target torque (`int16 BE`, **`0.02 Nm/LSB`**, `+` = assist, `−` = regen). Firmware shifts `<< 1` (`0.01 Nm/LSB` at `gp+5024`), multiplies by `2.56` (`0x1a574` = `42949673 / 2²⁴`) → Q8 `1/256 Nm/LSB` at `gp+4540`, clamps against dynamic limits, then scales `(val * 100) >> 8` → `0.01 Nm/LSB` matching the `0..100.00 Nm` MTPA LUT clamp (`±5000` raw = `±100.00 Nm`)<br>**B3..B4**: Unused by DMCM (`0x00, 0x00`)<br>**B5**: Command flags — bit 0 (`0x01`) enable (`gp+5017`, `0` selects `0x1a668` idx 0 OFF), bit 1 (`0x02`) selects idx 2 (`mode 0x24`, submode `1`), bit 3 (`0x08`) selects idx 3 (`mode 0x24`, submode `2`), bit 6 (`0x40`) status flag (`gp+5015`)<br>**B6**: Unlabelled byte (`gp+5019`, default `0x00`)<br>**B7**: `[5:4]` 2-bit rolling counter (`gp+4987`), `[3:0]` Honda checksum |
+| **`0x17D`** (ECM → DMCM) | 8 | `0x5fb1c` | **B0..B1**: Engine RPM (`uint16 BE`, `gp+5056`/`5058`)<br>**B2**: 7 status/interlock bits (`0x40..0x01` → `gp+5046..5055`; timeout defaults: bit 2 = 1, bit 3 = 0)<br>**B3**: Temperature (`T_C + 40`; firmware computes `B3 * 10 - 400` → `gp+5060`)<br>**B4**: Status/interlock bits (`0x40`, `0x08`, `0x02` → `gp+5047, 5053, 5052`)<br>**B5..B6**: Unused (`0x00, 0x00`)<br>**B7**: Bit 6 (`0x40` → `gp+5045`), `[5:4]` rolling counter (`gp+4988`), `[3:0]` Honda checksum |
+| **`0x318`** (ECM → DMCM) | 7 | `0x5fc0c` | **B0**: `gp+5066`, **B1**: `gp+5065`, **B2..B4**: Unused (`0x00`), **B5**: `gp+5064`, **B6**: `[5:4]` rolling counter (`gp+4989`), `[3:0]` Honda checksum |
+| **`0x179`** (BECM → DMCM) | 8 | `0x5fab4` (Li)<br>`0x63dbc` (NiMH) | **B0..B1**: Discharge power limit (`int16 BE`, `10 W/LSB`)<br>**B2..B3**: Charge power limit (`int16 BE`, `10 W/LSB`, negative)<br>**B4** bit 6 (`0x40` → `gp+5043`), **B5** (`gp+5044`), **B6** bit 3 (`0x08` → `gp+5041`), **B7**: `[7:6]` flags (`gp+5042`, `gp+5040`), `[5:4]` rolling counter (`gp+4990`), `[3:0]` Honda checksum |
+| **`0x169`** (BECM → DMCM, Li) | 8 | `0x5fc5c` | **B0..B1**: Secondary power limit (`int16 BE`, `10 W/LSB`)<br>**B2..B3**: Short-term discharge limit (`int16 BE`, `10 W/LSB`)<br>**B4..B5**: Short-term charge limit (`int16 BE`, `10 W/LSB`, negative)<br>**B6**: Status flags (`0x00`), **B7**: `[5:4]` rolling counter (`gp+4993`), `[3:0]` Honda checksum |
+
+> [!NOTE]
+> `0x17D` B2/B4 and `0x179` B4..B6 carry OEM vehicle interlock bitfields. On a bench or gateway setup where full factory ECM/BECM keepalive is absent, capture live `0x17D` and `0x179` frames from the target vehicle first to confirm any active interlock bit polarities before testing under load.
+
 ---
 
 ## 6. Example CAN Messages (Demonstration)
@@ -250,4 +264,18 @@ can0  18DAF103   [8]  02 7E 00 55 55 55 55 55
 # DMCM (1K001) TesterPresent request & positive response
 can0  18DA04F1   [8]  02 3E 00 AA AA AA AA AA
 can0  18DAF104   [8]  02 7E 00 55 55 55 55 55
+```
+
+### 6.5 `0x115` — ECM → DMCM Torque Command Examples (`candump` format)
+All frames below satisfy the Honda 4-bit checksum invariant (`B7[5:4]` = rolling counter, `B7[3:0]` = checksum):
+```text
+# Standby / inverter disabled (0.00 Nm, B0=0x00, B5=0x00, ctr=0)
+can1  115   [8]  00 00 00 00 00 00 00 01
+
+# Active +10.00 Nm assist (B0=0x21, raw=+500 = 0x01F4, B5=0x01, ctr=0..1)
+can1  115   [8]  21 01 F4 00 00 01 00 09
+can1  115   [8]  21 01 F4 00 00 01 00 18
+
+# Active -10.00 Nm regen (B0=0x21, raw=-500 = 0xFE0C, B5=0x01, ctr=2)
+can1  115   [8]  21 FE 0C 00 00 01 00 22
 ```

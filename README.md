@@ -17,6 +17,7 @@ Technical reference and Python 3 diagnostic utilities for Honda Integrated Motor
   - `diag_tools/honda_isotp.py` — 29-bit CAN ISO-TP transport, UDS (`0x19` / `0x14`) & OBD-II (`0x03` / `0x04` / `0x07` / `0x0A`) services, `python-can` backend, and offline `MockHondaTransport`
   - `diag_tools/query_dtcs.py` — Query BECM (`0x18DA03F1`/`0x18DAF103`) and DMCM (`0x18DA04F1`/`0x18DAF104`) DTCs
   - `diag_tools/clear_dtcs.py` — Clear DTCs with pre/post verification and automatic UDS `0x14` → OBD-II `0x04` fallback (for modules such as the CR-Z Lithium BECM that omit UDS `0x14`)
+  - `diag_tools/motor_control.py` — Standalone bench motor control & ECM/BECM keepalive emulator (`0x115`, `0x17D`, `0x318`, `0x179`, `0x169`) with Honda 4-bit checksums, torque ramping, safety clamps, and `MockDmcmBenchTransport`
   - `diag_tools/requirements.txt` — Runtime dependency (`python-can>=4.0.0`)
 
 ## Quickstart
@@ -27,6 +28,7 @@ Technical reference and Python 3 diagnostic utilities for Honda Integrated Motor
 python3 diag_tools/query_dtcs.py --mock --module all --verbose
 python3 diag_tools/query_dtcs.py --mock --module all --supported --json
 python3 diag_tools/clear_dtcs.py --mock --module all --yes --verbose
+python3 diag_tools/motor_control.py --mock --platform lithium --enable --torque 10.0 --duration 1.0 --verbose
 ```
 
 ### Live Vehicle / Bench CAN Bus
@@ -42,4 +44,14 @@ Query and clear DTCs over a 500 kbps CAN interface (e.g. `socketcan` `can0`, `sl
 ```bash
 python3 diag_tools/query_dtcs.py --interface socketcan --channel can0 --bitrate 500000 --module all --supported
 python3 diag_tools/clear_dtcs.py --interface socketcan --channel can0 --bitrate 500000 --module all --method auto
+```
+
+Standalone bench motor control (I-CAN 500 kbps — **isolated bench / disconnected factory ECM only**; see HV safety warning in [`diag_tools/motor_control.py`](diag_tools/motor_control.py)):
+
+```bash
+# Standby keepalive only (safe default, 0 Nm disabled)
+python3 diag_tools/motor_control.py --interface socketcan --channel can1 --platform lithium --duration 10
+
+# Interactive bench torque console (requires explicit HV safety flag)
+python3 diag_tools/motor_control.py --interface socketcan --channel can1 --platform lithium --interactive --max-torque 15.0 --i-understand-hv-safety
 ```
